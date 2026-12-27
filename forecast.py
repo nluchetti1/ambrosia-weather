@@ -327,7 +327,7 @@ def scan(city,now,archive,kind,shared,lead,book):
     for r in rows:
         r["moves"]=[]
         r["updates"]=[]
-        for mins,tolerance in [(5,2),(15,4),(60,10)]:
+        for mins,tolerance in [(30,10),(60,10),(120,15)]:
             target=fetched-timedelta(minutes=mins)
             points=[q for q in old.values() if r["ticker"] in q.get("prices",{}) and abs((parse(q["at"])-target).total_seconds())<=60*tolerance]
             if not points:r["moves"].append(None);r["updates"].append(None);continue
