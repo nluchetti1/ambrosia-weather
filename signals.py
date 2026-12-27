@@ -243,3 +243,35 @@ def metar_temperature(raw,station):
         if not group:return None
         return round(32+(-1 if group[0]=="1" else 1)*int(group[1:])*.18,2)
     return fahrenheit(m[1]),fahrenheit(m[2])
+
+
+def six_hour(p, stamp, start, now, env):
+    """Ignore intervals that could include yesterday. Parse only METAR remarks."""
+    if not start.timestamp()+21600 <= stamp.timestamp() <= now.timestamp():
+        return
+    remarks=(p.get("rawMessage") or "").partition(" RMK ")[2]
+    for kind,key,code,op in [('high','maxTemperatureLast6Hours',1,max),
+                             ('low','minTemperatureLast6Hours',2,min)]:
+        obj=p.get(key) or {}
+        if obj.get('qualityControl') in ('X','Q'):continue
+        temp=obj.get('value') if obj.get('unitCode','').endswith('degC') else None
+        if temp is None:
+            match=re.search(rf'\b{code}([01])(\d{{3}})\b',remarks)
+            if match:temp=(-1 if match[1]=='1' else 1)*int(match[2])/10
+        if isinstance(temp,(float,int)) and -60<temp<60:
+            f=round(temp*1.8+32,2)
+            field='six_'+kind
+            env[field]=op(f,env.get(field,f))
+
+
+def sun_window(local, lat, lon):
+    # Approximate solar crossing in local civil hours for the supported US cities.
+    angle=2*math.pi*(local.timetuple().tm_yday-1)/365
+    dec=math.radians(23.44)*math.sin(angle-1.39)
+    phi=math.radians(lat)
+    cos_h=(math.sin(math.radians(-.833))-math.sin(phi)*math.sin(dec))/(math.cos(phi)*math.cos(dec))
+    half=math.degrees(math.acos(min(1,max(-1,cos_h))))/15
+    correction=229.18*(.000075+.001868*math.cos(angle)-.032077*math.sin(angle)
+                        -.014615*math.cos(2*angle)-.040849*math.sin(2*angle))
+    noon=12+local.utcoffset().total_seconds()/3600-lon/15-correction/60
+    return noon-half,noon+half

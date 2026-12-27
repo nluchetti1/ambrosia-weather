@@ -12,27 +12,70 @@ function check(e,r,side){
  if(e.spread>3||Math.abs(r.now-r.p)>.12||r.ml!=null&&Math.abs(r.ml-r.p)>.25)reasons.push('Model disagreement')
  if(e.days<14)reasons.push('Under 14 verified days')
  if(gap!=null&&gap<.08)reasons.push('Gap below 8¢')
+ const crossed=e.observed!=null&&(e.kind==='high'?r.hi!=null&&e.observed>=r.hi+.5:r.lo!=null&&e.observed<r.lo-.5)
+ if(Math.abs(p-a)>.35||crossed&&r.p>.15)reasons.push('Forecast conflict')
  return {e,r,side,a,b,size,p,gap,reasons,valid}
 }
+let pageNo=0
+const percent=x=>x<.005?'<1%':x>.995?'>99%':Math.round(x*100)+'%'
+function statusFor(c){
+ const {e,r,side,reasons}=c
+ const missing=reasons.some(v=>['Old or closed quote','Station gap','No two-sided quote'].includes(v))
+ const conflict=reasons.includes('Model disagreement')||reasons.includes('Forecast conflict')
+ if(missing)return ['Insufficient data',reasons.includes('Old or closed quote')?'This price is old or the market is closed. Check the latest price in your app.':reasons.includes('Station gap')?'The station report is old or part of the day is missing. The forecast could miss the real high or low.':'There aren’t enough current offers to compare both prices.',3]
+ if(conflict)return ['Forecast conflict','The forecast disagrees sharply with the market, other models or station readings. A large difference can mean our forecast is wrong.',2]
+ if(!reasons.length)return ['Practice signal',side+' passed the research checks. This is a simulation. We haven’t established that it makes money.',0]
+ if(e.days<14)return ['Still learning','We have '+e.days+' of 14 days of results needed for this forecast. No practice signal yet.',1]
+ if(reasons.includes('Wide spread'))return ['Watchlist','The buying and selling prices are too far apart for a reliable comparison.',1]
+ return ['No clear advantage','The difference between the forecast and the price is too small after estimated costs.',1]
+}
+function better(a,b){
+ const rank=c=>statusFor(c)[2]
+ return rank(a)-rank(b)||(b.gap??-1)-(a.gap??-1)
+}
+function explain(){
+ if(!s)return
+ const r=s.rows[idx],two=['YES','NO'].map(side=>check(s,r,side)).sort(better)
+ const [title,why,rank]=statusFor(two[0])
+ $('reason').innerHTML='<strong class="'+['yes','sub','warn','sub'][rank]+'">'+title+'</strong><p>'+why+'</p>'
+ const old=age(s.at)>15||Date.parse(s.close)<=Date.now()
+ $('probs').innerHTML=two.sort((a,b)=>b.side.localeCompare(a.side)).map(c=>{
+  const y=c.side==='YES'
+  return '<div class="outcome '+c.side.toLowerCase()+'"><div class="row">'+c.side+'<strong>'+safe(percent(c.p))+'</strong></div><p>Wins at '+words(r)[y?0:1]+'.</p><small>'+(old?'Price expired':c.valid?'Costs '+Number((100*c.a).toFixed(2))+'¢':'Price unavailable')+'</small></div>'
+ }).join('')+'<small>Percentages are our estimates. Kalshi prices are for a $1 payout before fees. Coinbase prices may differ.</small>'
+}
 function scanDesk(){
+ if(!data)return
+ const list=data.events.filter(e=>e.lead===lead&&e.kind===kind)
  const cards=[]
- for(const e of data.events.filter(e=>e.lead===lead))for(const r of e.rows)for(const side of ['YES','NO']){
+ for(const e of list)for(const r of e.rows)for(const side of ['YES','NO']){
   if($('which').value!=='Both'&&$('which').value!==side)continue
   const c=check(e,r,side)
   if(c.valid&&(!$('only').checked||!c.reasons.length))cards.push(c)
  }
- cards.sort((a,b)=>a.reasons.length===0&&b.reasons.length?-1:b.reasons.length===0&&a.reasons.length?1:b.gap-a.gap)
+ // Keep the default list to one representative question per city.
+ cards.sort((a,b)=>statusFor(a)[2]-statusFor(b)[2]||
+  (!a.reasons.length&&!b.reasons.length?b.gap-a.gap:0)||
+  data.cities[a.e.city].localeCompare(data.cities[b.e.city])||b.r.p-a.r.p||b.p-a.p)
+ const seen=new Set(),cities=cards.filter(c=>!seen.has(c.e.city)&&seen.add(c.e.city))
  const good=cards.filter(c=>!c.reasons.length)
- $('scanNote').textContent=data.events.filter(e=>e.lead===lead).length+' markets · '+cards.length+' priced sides · '+good.length+' pass research filters'
+ $('scanNote').textContent='Daily '+kind+'s · One question per city. Tap a city to see all its ranges.'
  $('board').replaceChildren()
- for(const c of cards){
-  const {e,r,side,a,p,gap,reasons}=c,b=document.createElement('button')
-  b.innerHTML='<span><b>'+safe(data.cities[e.city])+' · '+e.kind+' · '+words(r)[0]+'</b><small>'+side+' '+pct(p)+' vs '+cents(a)+' ask · '+safe(e.date)+'</small></span><span class="'+(reasons.length?'sub':'yes')+'">'+signed(gap)+'<small>'+(reasons.length?'NO TRADE':'Paper watch')+'</small></span>'
-  b.onclick=()=>{$('city').value=e.city;show(e.kind);choose(e.rows.indexOf(r));$('side').value=side;$('answer').scrollIntoView({block:'start'})}
+ const pages=Math.ceil(cities.length/5)
+ pageNo=Math.max(0,Math.min(pageNo,pages-1))
+ $('paging').hidden=pages<2
+ $('prev').disabled=pageNo===0
+ $('next').disabled=pageNo>=pages-1
+ $('page').textContent=(pageNo+1)+' of '+pages
+ for(const c of cities.slice(pageNo*5,pageNo*5+5)){
+  const {e,r,side,a,p}=c,b=document.createElement('button')
+  const [label,why,rank]=statusFor(c)
+  b.innerHTML='<span><b>'+safe(data.cities[e.city])+' · '+words(r)[0]+'</b><small>'+label+'</small></span><span class="'+['yes','sub','warn','sub'][rank]+'">'+side+' '+safe(percent(p))+'<small>'+(age(e.at)>15?'Old price':cents(a))+'</small></span>'
+  b.onclick=()=>{$('city').value=e.city;show(e.kind);choose(e.rows.indexOf(r));$('side').value=side;$('scanner').open=false;$('filters').scrollIntoView({block:'start'})}
   $('board').append(b)
  }
- if(!cards.length)$('board').textContent='No matching prices.'
- $('watch').textContent=good.length?good.length+' paper signals · Tap to review':'No trade · No qualifying signals'
+ if(!cities.length)$('board').textContent='No matching cities. Try showing both sides or clearing the filter.'
+ $('watch').textContent=good.length?good.length+' practice signals':'No practice signals'
  if(good.length&&$('bell').checked){
   const key=good[0].r.ticker+good[0].side
   if(window.lastWatch!==key){
@@ -54,7 +97,8 @@ function desk(){
  const latest=r.updates?.find(v=>v)
  if(latest)$('moves').innerHTML+='<p>Since the closest matched snapshot · '+(latest[0]?'New station report':'No new station report')+' · '+(latest[1]?'HRRR or RRFS track changed':'No short-range track change')+'. Coincident changes do not establish a cause.</p>'
  const unit=(k,u='')=>fmt(a[k],u)
- const fields=[['Latest report',s.latest==null?'—':F(s.latest.toFixed(1))],['1 h change',unit('trend','°F')],['HRRR hour − latest',unit('error','°F')],['Dew point',unit('dew','°F')],['1 h dew change',unit('dewChange','°F')],['Wind from',unit('wind','°')+' / '+unit('speed',' kt')],['1 h wind shift',unit('turn','°')],['3 h advection proxy',unit('adv','°F')],['Surface − 850 hPa',unit('lapse','°C')],['Snow depth',unit('snow',' cm')],['Topsoil moisture',unit('soil','%')],['GOES cloud fraction',unit('cloud','%')],['GOES solar',unit('solar',' W/m²')],['GFS hourly solar',unit('sun',' W/m²')],['Source spread (SD)',s.spread+'°F'],['Nowcast adjustment',s.delta+'°F']]
+ const sun=n=>n==null?'—':Math.floor(n)+':'+String(Math.floor(n*60)%60).padStart(2,'0')
+ const fields=[['Sunrise (approx.)',sun(a.sunrise)],['Sunset (approx.)',sun(a.sunset)],['6 h reports',fmt(a['six_'+kind],'°F')],['Latest report',s.latest==null?'—':F(s.latest.toFixed(1))],['1 h change',unit('trend','°F')],['HRRR hour − latest',unit('error','°F')],['Dew point',unit('dew','°F')],['1 h dew change',unit('dewChange','°F')],['Wind from',unit('wind','°')+' / '+unit('speed',' kt')],['1 h wind shift',unit('turn','°')],['3 h advection proxy',unit('adv','°F')],['Surface − 850 hPa',unit('lapse','°C')],['Snow depth',unit('snow',' cm')],['Topsoil moisture',unit('soil','%')],['GOES cloud fraction',unit('cloud','%')],['GOES solar',unit('solar',' W/m²')],['GFS hourly solar',unit('sun',' W/m²')],['Source spread (SD)',s.spread+'°F'],['Nowcast adjustment',s.delta+'°F']]
  $('wx').parentElement.hidden=!!s.lead
  $('wx').innerHTML='<h3>'+safe(a.regime||'Limited station coverage')+'</h3><p>'+(s.time?clock(s.time,s.zone):'No station time')+' · '+a.rapid+' additional 5-minute reports today</p><div class="tiles">'+fields.map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div><p>GOES-19 · Cloud '+(a.cloudAt?clock(a.cloudAt,s.zone):'unavailable')+' · Solar '+(a.solarAt?clock(a.solarAt,s.zone):'unavailable')+'. Satellite estimates cover a 7 × 7 pixel box. Wind shifts and mixing indicators are approximate. A dash means missing data.</p>'
  $('ml').innerHTML='<h3>YES probability for '+words(r)[0]+'</h3><p>Blend '+pct(r.p)+(s.lead?' · Day-ahead model': ' · Nowcast '+pct(r.now)+' · ML '+(r.ml==null?'pending':pct(r.ml)))+'</p>'+(m?'<p>Station model · '+m.n+' daily records · Median '+F(m.q[1])+' · 10th–90th percentile '+F(m.q[0])+' to '+F(m.q[2])+' · 20 analogs '+F(m.analog)+'</p><p>Last 60 held-out days · Mean absolute error '+F(m.mae)+' vs '+F(m.raw)+' for one-day-lag GFS. Mean historical station minus GFS '+F(m.bias)+'. These scores use IEM climate observations, not market settlements. ML probabilities approximate a distribution from the quantiles and preliminary observations.</p>':s.lead?'':'<p>Station training pending or insufficient matched days.</p>')+'<p>'+s.days+' settled days for the best-covered source. Automatic weights begin at seven. The blend remains the reference while challengers are tested.</p>'
@@ -66,16 +110,24 @@ function calc(){
  $('calc').textContent=cost>0&&win>cost?'Break-even '+pct(cost/win)+' · Model '+pct(p)+' · Estimated average net $'+(p*win-cost).toFixed(2)+' · Loss if wrong $'+cost.toFixed(2):'Enter total cost and a larger net payout.'
 }
 for(const id of ['cost','payout','side'])$(id).oninput=calc
-$('which').onchange=$('only').onchange=scanDesk
+$('prev').onclick=()=>{pageNo--;scanDesk()}
+$('next').onclick=()=>{pageNo++;scanDesk()}
+$('which').onchange=$('only').onchange=()=>{pageNo=0;scanDesk()}
 $('bell').onchange=async()=>{if($('bell').checked&&'Notification' in window&&Notification.permission==='default')await Notification.requestPermission();scanDesk()}
 setInterval(async()=>{
  try{
   const d=await (await fetch('forecast.json',{cache:'no-store'})).json()
   if(Date.parse(d.at)>Date.parse(data.at)){
    const old=s?.rows[idx].ticker
+   const saved=['side','cost','payout','sample'].map(k=>$(k).value)
    data=d;setDates();show(kind)
    const i=s?.rows.findIndex(r=>r.ticker===old)
-   if(i>=0)choose(i)
+   if(i>=0){
+    choose(i)
+    ;['side','cost','payout','sample'].forEach((k,j)=>$(k).value=saved[j])
+    test()
+    if(saved[1]||saved[2])calc()
+   }
   }
   refresh()
  }catch{ $('stamp').textContent='Refresh failed · check quote times';if(data)scanDesk() }
@@ -88,12 +140,13 @@ function refresh(){
  if(s)deskStatus()
 }
 function deskStatus(){
+ explain()
  if(age(s.at)>15||Date.parse(s.close)<=Date.now())$('book').innerHTML='<b class="warn">NO TRADE · Stale or closed market</b>'
 }
 function setDates(){
  for(const [i,key] of ['today','tomorrow'].entries()){
   const active=data.events.find(e=>e.lead===i) || data.rain?.find(e=>e.lead===i)
-  $(key).textContent=(i?'Tomorrow':'Today')+(active?' · '+new Date(active.date.slice(0,4).match(/^\d{4}$/)?active.date+'T12:00:00':active.date).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'')
+  $(key).textContent=(i?'Tomorrow':'Today')+(active?(innerWidth<620?'\n':' · ')+new Date(active.date.slice(0,4).match(/^\d{4}$/)?active.date+'T12:00:00':active.date).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'')
   $(key).setAttribute('aria-pressed',lead===i)
  }
  $('rainBtn').setAttribute('aria-pressed',rainOpen)

@@ -139,6 +139,7 @@ def inputs(city, now, sat, study, fast):
             p = f["properties"]
             stamp = parse(p["timestamp"])
             signals.report(p,detail,stamp)
+            signals.six_hour(p,stamp,start,now,env)
             temp = p["temperature"]
             v = temp["value"]
             if (v is not None and temp["unitCode"].endswith("degC") and -50<v<60
@@ -156,6 +157,7 @@ def inputs(city, now, sat, study, fast):
                 p=f["properties"]
                 stamp=parse(p["timestamp"])
                 signals.report(p,detail,stamp)
+                signals.six_hour(p,stamp,start,now,env)
                 temp=p["temperature"]
                 v=temp["value"]
                 if (start<=stamp<obs[0][0] and v is not None and -50<v<60
@@ -199,9 +201,26 @@ def weather(city,now,history,kind,shared):
     age = (now-obs[-1][0]).total_seconds()/60 if obs else None
     latest = obs[-1][1] if obs else None
     reported = (min if low else max)((v for t,v in obs),default=None)
+    op=min if low else max
+    six=env.get('six_'+kind)
+    if six is not None:reported=op(reported,six) if reported is not None else six
     fresh = age is not None and age<=95
     coverage=[times[ix[0]],*(t for t,v in obs),now]
     covered=all(b-a<=timedelta(minutes=95) for a,b in zip(coverage,coverage[1:]))
+    env=dict(env)
+    remaining={}
+    constrained=fresh and covered and age<=75
+    if constrained:
+        sunrise,sunset=signals.sun_window(local,*CITIES[city][2:4])
+        env.update(sunrise=round(sunrise,2),sunset=round(sunset,2))
+        hour=local.hour+local.minute/60
+        # Hours still favorable to a new extreme. Warm/cold advection and fronts
+        # can still drive a new extreme at night or during the afternoon.
+        hours=(times[ix[-1]]+timedelta(hours=1)-now).total_seconds()/3600
+        sunlight=max(0,sunset-max(hour,sunrise))
+        favorable=max(0,hours-sunlight) if low else sunlight
+        uncertainty=min(3.,.75+.12*favorable+.045*hours+.12*abs(env.get('adv') or 0))
+        obs_error=.55 if six is not None or env.get('rapid',0)>60 else .85
     peaks = {}
     for model,values in series.items():
         if model in ("HRRR","RRFS"):
@@ -221,7 +240,7 @@ def weather(city,now,history,kind,shared):
                 if fresh else values[i] for i in ix if times[i]>=now]
         past = [values[i] for i in ix if times[i]<now]
         # Include the end of the final hour, without counting the next day's first report.
-        if low:
+        if low or constrained:
             j=ix[-1]
             if j+1<len(values) and values[j+1] is not None:
                 endpoint=values[j]+(values[j+1]-values[j])*59/60
@@ -230,7 +249,14 @@ def weather(city,now,history,kind,shared):
                     if fresh:
                         endpoint+=offset*math.exp(-(t-obs[-1][0]).total_seconds()/10800)
                     tail.append(endpoint)
-        peaks[model]=daily_extreme(past,tail,reported,kind)
+        if constrained:
+            # Keep each path's future separate from the observed extreme.
+            sign=-1 if low else 1
+            future=op([latest,*tail])+sign*.2
+            remaining.setdefault(model.split('.')[0],[]).append(future)
+            peaks[model]=round(op(reported,future),2)
+        else:
+            peaks[model]=daily_extreme(past,tail,reported,kind)
     if len(peaks)<2:
         raise ValueError("Fewer than two complete models")
     sigma = max(1.15,2.2-.105*max(0,local.hour-9))+(0 if fresh else 1)
@@ -245,7 +271,10 @@ def weather(city,now,history,kind,shared):
     if fresh and 'HRRR' in series:
         v=series['HRRR'][j0:=max(i for i in ix if times[i]<=obs[-1][0])]
         if v!=None:env['error']=round(v-latest,1)
-    return dict(env=env,ml=study.get(kind),peaks=centers,groups=groups,weights=weights,training=training,
+    constraint=None
+    if constrained:
+        constraint=dict(paths=remaining,observed=reported,err=obs_error,sd=uncertainty)
+    return dict(constraint=constraint,env=env,ml=study.get(kind),peaks=centers,groups=groups,weights=weights,training=training,
                 tracks=tracks,lags=lags,baseline=baseline,version=2,sigma=sigma,kind=kind,latest=latest,covered=covered,
                 **{kind:reported},
                 time=obs[-1][0].isoformat() if obs else None,fresh=fresh,
@@ -261,7 +290,20 @@ def probability(w,a,b):
         return max(0,cdf(min(upper,b+.5))-cdf(max(lower,a-.5)))/(cdf(upper)-cdf(lower))
     if "groups" not in w:
         return st.mean(mass(v) for v in w["peaks"].values())
-    components={k:st.mean(mass(v) for v in vs) for k,vs in w["groups"].items()}
+    c=w.get("constraint")
+    if c:
+        # Distribution of max/min of a provisional report and a future extreme.
+        # Keep a measurement error allowance, even late in the day.
+        observed=st.NormalDist(c["observed"],c["err"])
+        def outcome(mu):
+            future=st.NormalDist(mu+w.get("shift",0),c["sd"])
+            def cdf(x):
+                u,v=observed.cdf(x),future.cdf(x)
+                return u*v if w["kind"]=="high" else 1-(1-u)*(1-v)
+            return max(0,cdf(b+.5)-cdf(a-.5))
+        components={k:st.mean(outcome(v) for v in c["paths"][k]) for k in w["groups"]}
+    else:
+        components={k:st.mean(mass(v) for v in vs) for k,vs in w["groups"].items()}
     p=sum(w["weights"][k]*v for k,v in components.items())
     control=st.mean(mass(v) for v in w["baseline"]) if len(w["baseline"])==3 else None
     return p,components,control
@@ -294,7 +336,7 @@ def scan(city,now,archive,kind,shared,lead,book):
         raise ValueError("Local date changed")
     hourly=parse(w["local"]).hour
     delta=signals.adjust(w["env"],hourly,kind,24-hourly) if w["fresh"] else 0
-    adjusted=dict(w,groups={k:[v+delta for v in vals] for k,vals in w["groups"].items()})
+    adjusted=dict(w,shift=delta,groups={k:[v+delta for v in vals] for k,vals in w["groups"].items()})
     ml=w["ml"]
     if ml:
         l,med,u=ml["q"]
@@ -323,6 +365,10 @@ def scan(city,now,archive,kind,shared,lead,book):
             raise ValueError("Forecast votes must cover exactly one bin per path and source")
     center=sum(w["weights"][k]*v for k,v in w["peaks"].items())
     thresholds=[[n,round(probability(w,n,math.inf)[0],5)] for n in range(int(center)-7,int(center)+9)]
+    if w["constraint"]:
+        n=math.floor(w[kind]+.5)
+        change=probability(w,n+1,math.inf) if kind=="high" else probability(w,-math.inf,n-1)
+        w['env']['change']=round(change[0],5)
     old=archive.get(event+("_next" if lead else ""),{}).get("samples",{})
     for r in rows:
         r["moves"]=[]
