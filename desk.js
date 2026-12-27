@@ -50,7 +50,7 @@ function desk(){
   const c=check(s,r,side)
   return '<div class="quote"><div class="row"><b>'+side+' · '+pct(c.p)+'</b><span>'+(c.valid?signed(c.gap)+' net estimate':'No offer')+'</span></div><p>Bid '+cents(c.b)+' · Ask '+cents(c.a)+' · Size '+c.size+'</p><small class="'+(c.reasons.length?'warn':'yes')+'">'+(c.reasons.length?'NO TRADE · '+c.reasons.join(' · '):'Paper watch only')+'</small></div>'
  }).join('')+'<p>Kalshi snapshot · Closes '+clock(s.close,s.zone)+' · '+Math.max(0,Math.round(-age(s.close)))+' min remaining</p>'
- $('moves').innerHTML='<table><tr><th>Lookback</th><th>YES ask</th><th>NO ask</th><th>Model YES</th></tr>'+r.moves.map((v,i)=>'<tr><td>'+(v?v[3]:[30,60,120][i])+' min</td>'+(v?'<td>'+signed(v[0])+'</td><td>'+signed(v[1])+'</td><td>'+(100*v[2]).toFixed(1)+' pp</td>':'<td colspan="3">No matched snapshot</td>')+'</tr>').join('')+'</table>'
+ $('moves').innerHTML='<table><tr><th>Lookback</th><th>YES ask</th><th>NO ask</th><th>Model YES</th></tr>'+r.moves.map((v,i)=>'<tr><td>'+(v?v[3]:[5,15,60][i])+' min</td>'+(v?'<td>'+signed(v[0])+'</td><td>'+signed(v[1])+'</td><td>'+(100*v[2]).toFixed(1)+' pp</td>':'<td colspan="3">No matched snapshot</td>')+'</tr>').join('')+'</table>'
  const latest=r.updates?.find(v=>v)
  if(latest)$('moves').innerHTML+='<p>Since the closest matched snapshot · '+(latest[0]?'New station report':'No new station report')+' · '+(latest[1]?'HRRR or RRFS track changed':'No short-range track change')+'. Coincident changes do not establish a cause.</p>'
  const unit=(k,u='')=>fmt(a[k],u)
