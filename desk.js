@@ -49,8 +49,10 @@ function desk(){
  $('book').innerHTML=['YES','NO'].map(side=>{
   const c=check(s,r,side)
   return '<div class="quote"><div class="row"><b>'+side+' · '+pct(c.p)+'</b><span>'+(c.valid?signed(c.gap)+' net estimate':'No offer')+'</span></div><p>Bid '+cents(c.b)+' · Ask '+cents(c.a)+' · Size '+c.size+'</p><small class="'+(c.reasons.length?'warn':'yes')+'">'+(c.reasons.length?'NO TRADE · '+c.reasons.join(' · '):'Paper watch only')+'</small></div>'
- }).join('')+'<p>Kalshi snapshot · Closes '+clock(s.close,s.zone)+'</p>'
+ }).join('')+'<p>Kalshi snapshot · Closes '+clock(s.close,s.zone)+' · '+Math.max(0,Math.round(-age(s.close)))+' min remaining</p>'
  $('moves').innerHTML='<table><tr><th>Lookback</th><th>YES ask</th><th>NO ask</th><th>Model YES</th></tr>'+r.moves.map((v,i)=>'<tr><td>'+(v?v[3]:[5,15,60][i])+' min</td>'+(v?'<td>'+signed(v[0])+'</td><td>'+signed(v[1])+'</td><td>'+(100*v[2]).toFixed(1)+' pp</td>':'<td colspan="3">No matched snapshot</td>')+'</tr>').join('')+'</table>'
+ const latest=r.updates?.find(v=>v)
+ if(latest)$('moves').innerHTML+='<p>Since the closest matched snapshot · '+(latest[0]?'New station report':'No new station report')+' · '+(latest[1]?'HRRR or RRFS track changed':'No short-range track change')+'. Coincident changes do not establish a cause.</p>'
  const unit=(k,u='')=>fmt(a[k],u)
  const fields=[['Latest report',s.latest==null?'—':F(s.latest.toFixed(1))],['1 h change',unit('trend','°F')],['HRRR hour − latest',unit('error','°F')],['Dew point',unit('dew','°F')],['1 h dew change',unit('dewChange','°F')],['Wind from',unit('wind','°')+' / '+unit('speed',' kt')],['1 h wind shift',unit('turn','°')],['3 h advection proxy',unit('adv','°F')],['Surface − 850 hPa',unit('lapse','°C')],['Snow depth',unit('snow',' cm')],['Topsoil moisture',unit('soil','%')],['GOES cloud fraction',unit('cloud','%')],['GOES solar',unit('solar',' W/m²')],['GFS hourly solar',unit('sun',' W/m²')],['Source spread (SD)',s.spread+'°F'],['Nowcast adjustment',s.delta+'°F']]
  $('wx').parentElement.hidden=!!s.lead
@@ -71,7 +73,7 @@ setInterval(async()=>{
   const d=await (await fetch('forecast.json',{cache:'no-store'})).json()
   if(Date.parse(d.at)>Date.parse(data.at)){
    const old=s?.rows[idx].ticker
-   data=d;show(kind)
+   data=d;setDates();show(kind)
    const i=s?.rows.findIndex(r=>r.ticker===old)
    if(i>=0)choose(i)
   }
@@ -104,7 +106,7 @@ function switchDay(d,rainMode){
 }
 $('today').onclick=()=>switchDay(0,rainOpen)
 $('tomorrow').onclick=()=>switchDay(1,rainOpen)
-$('rainBtn').onclick=()=>{if(!rainOpen)$('rainCity').value=$('city').value;switchDay(lead,!rainOpen)}
+$('rainBtn').onclick=()=>{const c=$('city').value;switchDay(lead,!rainOpen);if(rainOpen){$('rainCity').value=c;renderRain()}}
 $('back').onclick=()=>switchDay(lead,false)
 $('rainCity').onchange=renderRain
 function rainChance(e){
@@ -121,7 +123,7 @@ function renderRain(){
  for(const e of rows){
   selector.add(new Option(e.name+' · '+e.date+(e.quote?'':' · Forecast only'),e.city))
   const b=document.createElement('button'),p=rainChance(e)
-  b.textContent=e.name+' · '+(p==null?'No guidance':pct(p)+' wet')+(e.quote?' · YES ask '+cents(e.quote.ask):' · No quote')
+  b.textContent=e.name+' · '+(p==null?'No guidance':pct(p)+' wet')+(e.quote?' · YES '+cents(e.quote.ask)+' / NO '+cents(e.quote.no):' · No quote')
   b.onclick=()=>{selector.value=e.city;renderRain();$('rainAnswer').scrollIntoView()}
   $('rainList').append(b)
  }
@@ -133,6 +135,7 @@ function renderRain(){
  (q?'<div class="rule yes"><b>YES wins</b> if the official total is above zero, for example 0.01 inches.</div><div class="rule no"><b>NO wins</b> if the total is zero. A trace or missing daily value counts as zero under these rules.</div><p>Liquid equivalent can include snow. A passing shower elsewhere in town does not count.</p><div class="quote"><b>YES ask '+label(q.ask)+' · NO ask '+label(q.no)+'</b><p>'+clock(q.at,'America/New_York')+' · '+(age(q.at)>15||age(q.close)>=0?'Stale or closed':'Kalshi snapshot')+'</p></div>':'<p class="warn">Forecast only · No verified open contract for this station and date.</p>')+
  '<h3>'+(p==null?'Forecast unavailable':pct(p)+' of paths wet, weighted equally by model')+'</h3>'+
  Object.entries(e.models).map(([k,[hit,count,mean]])=>'<p>'+safe(k)+' · '+hit+' of '+count+' wet · mean '+mean+' in</p>').join('')+
+ (q&&p!=null?'<div class="quote"><p>Vote share minus ask · YES '+(q.ask>0&&q.ask<1?signed(p-q.ask):'—')+' · NO '+(q.no>0&&q.no<1?signed(1-p-q.no):'—')+' · Before costs. This is a comparison, not an expected return.</p></div>':'')+
  '<p>Wet means at least 0.01 inches of modeled liquid equivalent for the local day. These are raw ensemble votes, not calibrated odds. Same-day estimates do not include observed gauge totals.</p><p class="warn">NO TRADE · Rain verification pending</p>'+
  (q?'<details><summary>Official contract wording</summary><p>'+safe(q.ticker)+'</p><p>'+safe(q.rule)+'</p><p>'+safe(q.secondary)+'</p></details>':'')
 }

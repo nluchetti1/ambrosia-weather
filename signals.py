@@ -93,7 +93,12 @@ def train(city,info,now,get):
     if str(today) not in x:return {}
     obs={}
     for year in range(start.year,today.year+1):
-        for r in get('https://mesonet.agron.iastate.edu/json/cli.py',station=station,year=year)['results']:
+        try:
+            values=iem_request(lambda base:get(base+'/json/cli.py',station=station,year=year)['results'])
+        except OSError as exc:
+            print("Missing training year",station,year,str(exc)[:70])
+            continue
+        for r in values:
             if r['station']==station and r['valid']<str(today-timedelta(days=1)):
                 obs[r['valid']]=r
     out={}
@@ -119,11 +124,11 @@ def train(city,info,now,get):
 def context(city,info,now,get):
     _,station,lat,lon,zone=info
     hour=now.strftime('%Y-%m-%dT%H:00')
-    fields='temperature_2m,temperature_850hPa,shortwave_radiation,snow_depth,soil_moisture_0_to_1cm,wind_direction_10m,wind_speed_10m'
+    fields='temperature_2m,temperature_850hPa,shortwave_radiation,snow_depth,soil_moisture_0_to_10cm,wind_direction_10m,wind_speed_10m'
     def download():
         return get('https://api.open-meteo.com/v1/forecast',latitude=lat,longitude=lon,
                    hourly=fields,models='gfs_seamless',forecast_days=2)['hourly']
-    h=cached('env'+city,now,55,download)
+    h=cached('env2'+city,now,55,download)
     i=h['time'].index(hour)
     t=h['temperature_2m'][i]
     d=h['wind_direction_10m'][i]
@@ -142,7 +147,7 @@ def context(city,info,now,get):
         v=h[key][i]
         return None if v is None else round(v*n,2)
     return dict(sun=h['shortwave_radiation'][i+1],snow=mul('snow_depth',100),
-                soil=mul('soil_moisture_0_to_1cm',100),adv=up,
+                soil=mul('soil_moisture_0_to_10cm',100),adv=up,
                 lapse=round(t-h['temperature_850hPa'][i],1) if city!='DEN' and h['temperature_850hPa'][i]!=None else None)
 
 
@@ -192,6 +197,14 @@ def adjust(a,hour,kind,remaining):
     return round(max(-1.5,min(1.5,change))*min(1,remaining/2),2)
 
 
+def iem_request(read):
+    # Retry connection failures only. Respect HTTP throttles and client errors.
+    for host in ('mesonet','mesonet2'):
+        try:return read('https://'+host+'.agron.iastate.edu')
+        except OSError as exc:
+            if host=='mesonet2' or getattr(exc,'code',None) is not None:raise
+
+
 def fast_reports(cities,now):
     """One batch of MADIS 5-minute ASOS reports, UTC. Hourly NWS takes precedence."""
     import csv
@@ -203,7 +216,7 @@ def fast_reports(cities,now):
         tz='Etc/UTC',format='onlycomma',latlon='no',missing='M',trace='T',report_type=1,
         year1=start.year,month1=start.month,day1=start.day,year2=end.year,month2=end.month,day2=end.day)
     try:
-        with urlopen('https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?'+urlencode(params,doseq=True),timeout=18) as r:
+        with iem_request(lambda base:urlopen(base+'/cgi-bin/request/asos.py?'+urlencode(params,doseq=True),timeout=18)) as r:
             reader=csv.DictReader(io.StringIO(r.read().decode()))
             for row in reader:
                 try:

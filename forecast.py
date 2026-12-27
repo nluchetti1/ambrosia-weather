@@ -326,11 +326,14 @@ def scan(city,now,archive,kind,shared,lead,book):
     old=archive.get(event+("_next" if lead else ""),{}).get("samples",{})
     for r in rows:
         r["moves"]=[]
+        r["updates"]=[]
         for mins,tolerance in [(5,2),(15,4),(60,10)]:
             target=fetched-timedelta(minutes=mins)
             points=[q for q in old.values() if r["ticker"] in q.get("prices",{}) and abs((parse(q["at"])-target).total_seconds())<=60*tolerance]
-            if not points:r["moves"].append(None);continue
+            if not points:r["moves"].append(None);r["updates"].append(None);continue
             q=min(points,key=lambda q:abs((parse(q["at"])-target).total_seconds()))
+            r["updates"].append([q.get("obs")!=w.get("time") and w.get("time")!=None,
+                                 q.get("tracks")!=w["tracks"]])
             y,n,p=q["prices"][r["ticker"]]
             r["moves"].append([round(r["ask"]-y,4),round(r["no"]-n,4),round(r["p"]-p,4),round((fetched-parse(q["at"])).total_seconds()/60)])
     return dict(w,thresholds=thresholds,delta=delta,close=min(m["close_time"] for m in ms),
@@ -349,7 +352,7 @@ def display(s):
         v = r["votes"]
         votes = [[k, hit, v["counts"][k], len(s["groups"][k]), round(s["weights"][k],6),
                   round(r["components"][k],6)] for k,hit in v["sources"].items()]
-        rows.append(dict(**{k:r[k] for k in ("bid","no","nb","ys","ns","now","ml","moves")},lo=r["lo"], hi=r["hi"], ticker=r["ticker"], rule=r["rule"],
+        rows.append(dict(**{k:r[k] for k in ("bid","no","nb","ys","ns","now","ml","moves","updates")},lo=r["lo"], hi=r["hi"], ticker=r["ticker"], rule=r["rule"],
                          p=round(r["p"],6), ask=r["ask"], votes=votes,
                          total=v["total"], weighted=round(v["weighted"],6)))
     return dict(kind=kind, city=city, station=s["station"], place=PLACES.get(city,CITIES[city][0]+" ("+s["station"]+")"),
@@ -382,10 +385,13 @@ def main():
     def fit(city):
         try:
             o=signals.train(city,CITIES[city],now,get)
+            if not o: return
             (STORE/("mos"+city+".json")).write_text(json.dumps(dict(date=str(now.astimezone(ZoneInfo("America/"+CITIES[city][-1])).date()),output=o)))
             study[city]=o
         except Exception as exc:print("Training deferred",city,str(exc)[:110])
     with ThreadPoolExecutor(4) as workers:
+        # Rotate the first station so a single unavailable provider cannot starve later cities.
+        pending.sort(key=lambda c:(list(CITIES).index(c)-4*int(now.timestamp()//300))%len(CITIES))
         list(workers.map(fit,pending[:4]))
     now=datetime.now(timezone.utc)
     current = []
@@ -413,7 +419,7 @@ def main():
         d = state.setdefault(s["event"]+("_next" if s["lead"] else ""),dict(first=first,samples={}))
         if "paired" not in d:
             d["paired"] = first
-        d["samples"][s["at"]] = dict(at=s["at"],tracks=s["tracks"],prices={r["ticker"]:[r["ask"],r["no"],r["p"]] for r in s["rows"]})
+        d["samples"][s["at"]] = dict(at=s["at"],obs=s["time"],tracks=s["tracks"],prices={r["ticker"]:[r["ask"],r["no"],r["p"]] for r in s["rows"]})
     active = {s["event"] for s in current}
     tries=0
     for cache_id,d in state.items():
@@ -421,8 +427,9 @@ def main():
         d["samples"] = {k:v for k,v in d["samples"].items() if now-parse(k)<timedelta(hours=10)}
         if "settled" in d or event in active or now-parse(d["first"]["at"])>timedelta(days=5):
             continue
-        if tries>=10 or (now.hour%2 and parse(d["first"]["at"]).date()<now.date()-timedelta(days=1)):continue
+        if tries>=10 or now.timestamp()-d.get("checked",0)<3600:continue
         tries+=1
+        d["checked"]=now.timestamp()
         try:
             results = {m["ticker"]:m["result"] for m in get(API,event_ticker=event)["markets"]
                        if m["status"]=="finalized"}
