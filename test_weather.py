@@ -29,3 +29,10 @@ class RainTests(unittest.TestCase):
         h={'time':[(datetime(2026,12,27,5)+timedelta(hours=i)).isoformat() for i in range(25)]}
         for k in range(10):h['precipitation'+str(k)]=[5]+[0]*23+[.3 if k<4 else 0]
         self.assertEqual(rain.totals(h,ZoneInfo('America/New_York'))['2026-12-27'][:2],[4,10])
+
+class QuickTest(unittest.TestCase):
+    def test_signed_tenths(self):
+        from signals import metar_temperature
+        self.assertEqual(metar_temperature('KMDW 272005Z AUTO RMK T00701010 MADISHF','MDW'),(44.6,30.2))
+        self.assertEqual(metar_temperature('KMDW 272005Z AUTO RMK T1002 MADISHF','MDW'),(31.64,None))
+        self.assertEqual(metar_temperature('KMDW 272005Z AUTO RMK T00700010','ORD'),(None,None))

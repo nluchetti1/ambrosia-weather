@@ -212,7 +212,7 @@ def fast_reports(cities,now):
     data={}
     start=now-timedelta(hours=24)
     end=now+timedelta(days=1)
-    params=dict(station=[v[1][1:] for v in cities.values()],data=['tmpf','dwpf','drct','sknt'],
+    params=dict(station=[v[1][1:] for v in cities.values()],data=['tmpf','dwpf','drct','sknt','metar'],
         tz='Etc/UTC',format='onlycomma',latlon='no',missing='M',trace='T',report_type=1,
         year1=start.year,month1=start.month,day1=start.day,year2=end.year,month2=end.month,day2=end.day)
     try:
@@ -224,10 +224,22 @@ def fast_reports(cities,now):
                     def value(k):
                         v=row.get(k)
                         return float(v) if v and v!='M' and math.isfinite(float(v)) else None
-                    temp=value('tmpf')
+                    temp,dew=value('tmpf'),value('dwpf')
+                    if temp is None:
+                        temp,dew=metar_temperature(row.get("metar",""),row['station'])
                     if temp is not None and -60<temp<135 and start<=t<=now:
-                        data.setdefault(row['station'],{})[t]=(temp,(value('dwpf'),value('drct'),value('sknt')))
+                        data.setdefault(row['station'],{})[t]=(temp,(dew,value('drct'),value('sknt')))
                 except (KeyError,ValueError,TypeError):continue
     except Exception as exc:print("5-minute feed unavailable",str(exc)[:100])
     print("5-minute ASOS stations",len(data))
     return data
+
+def metar_temperature(raw,station):
+    # Prefer the signed tenths Celsius remark over rounded whole-degree body values.
+    if not raw.startswith("K"+station+" ") or " RMK " not in raw:return None,None
+    m=re.search(r"\bT([01]\d{3})([01]\d{3})?\b",raw.split(" RMK ",1)[1])
+    if not m:return None,None
+    def fahrenheit(group):
+        if not group:return None
+        return round(32+(-1 if group[0]=="1" else 1)*int(group[1:])*.18,2)
+    return fahrenheit(m[1]),fahrenheit(m[2])
