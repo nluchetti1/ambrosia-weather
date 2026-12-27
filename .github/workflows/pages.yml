@@ -1,0 +1,41 @@
+name: Weather dashboard
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "27 * * * *"
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: weather-pages
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: model-cache
+          key: forecast-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: forecast-v1-
+      - run: python forecast.py
+      - run: mkdir public && cp index.html forecast.json public/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+      - id: deploy
+        uses: actions/deploy-pages@v4
