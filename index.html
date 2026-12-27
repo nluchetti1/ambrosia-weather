@@ -153,7 +153,7 @@ button:disabled{opacity:.4;cursor:default}
 <details><summary>How to read the numbers</summary><p><b>Forecast probability</b> includes uncertainty around each model’s high or low. A two-degree range can have a low chance even when several models predict it.</p><p><b>Model votes</b> count one forecast per source. Each ensemble votes with its average. The individual paths include related forecasts, so they aren’t independent.</p><p><b>Kalshi YES ask</b> is the quoted cost of one YES contract before fees at the time shown. Prices can change. Coinbase availability, prices and fees may differ. Verify the date, range and settlement rules in your app.</p></details>
 </details></section></main>
 <footer>Experimental forecasts · No orders placed here. Satellite data from NOAA GOES-19. Climate and rapid reports from Iowa Environmental Mesonet. Weather data from <a href="https://open-meteo.com/">Open-Meteo</a> and <a href="https://www.weather.gov/">NWS</a>. Contract rules and quoted prices from Kalshi. Check each contract’s settlement terms. Market availability on Coinbase may differ.</footer>
-<script>const $=id=>document.getElementById(id)</script><script src="desk.js"></script>
+<script>const $=id=>document.getElementById(id)</script><script src="filters.js"></script><script src="desk.js"></script>
 <script>
 const safe=v=>String(v).replace(/[&<>"']/g,k=>'&#'+k.charCodeAt(0)+';')
 const F=n=>n+'°F', pct=p=>(100*p).toFixed(1)+'%', clock=(t,z)=>new Date(t).toLocaleString('en-US',{timeZone:z,month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})
@@ -215,6 +215,20 @@ fetch('forecast.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{
  lead=d.events[0].lead
  setDates()
  show(d.events[0].kind)
+ const target=location.hash.slice(1)
+ if(target.startsWith('KX')){
+  const e=d.events.find(x=>x.rows.some(row=>row.ticker===target))
+  if(e){
+   $('city').value=e.city
+   switchDay(e.lead,false)
+   choose(e.rows.findIndex(r=>r.ticker===target))
+  }else{
+   const notice=document.createElement('p')
+   notice.className='warn'
+   notice.textContent='The linked contract is no longer available. Showing the current dashboard.'
+   $('dates').before(notice)
+  }
+ }
  refresh()
  document.querySelector('main').hidden=false
 }).catch(()=>{$('stamp').textContent='Forecast unavailable. Please reload the page.'})

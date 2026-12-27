@@ -34,7 +34,9 @@ jobs:
       - run: pip install h5py pyproj scikit-learn
       - run: python -m unittest -v
       - run: python forecast.py
-      - run: mkdir public && cp index.html desk.js forecast.json public/
+      - run: node research.js --test
+      - run: node research.js
+      - run: mkdir public && cp index.html desk.js filters.js forecast.json signals.json public/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -16,7 +16,7 @@ EXTRA={
 EXTRA.update({
  'CHI':('Chicago','KORD',41.98,-87.90,'Chicago'),
  'ABQ':('Albuquerque','KABQ',35.04,-106.61,'Denver'),
- 'WPB':('West Palm Beach','KPBI',26.68,-80.10,'New_York'),
+ 'WPB':('West Palm Beach','KDJT',26.68,-80.10,'New_York'),
  'CLE':('Cleveland','KCLE',41.41,-81.85,'New_York'),
  'CLT':('Charlotte','KCLT',35.21,-80.94,'New_York'),
  'CMH':('Columbus','KCMH',40,-82.89,'New_York'),
@@ -46,6 +46,8 @@ def listings(city,station,markets):
             if m['event_ticker']!='KXRAIN-'+day.strftime('%y%b%d').upper():continue
             result[str(day)]=dict(rule=rule,secondary=m.get('rules_secondary',''),ticker=m['ticker'],
                 ask=float(m.get('yes_ask_dollars') or 0),no=float(m.get('no_ask_dollars') or 0),
+                bid=float(m.get('yes_bid_dollars') or 0),nb=float(m.get('no_bid_dollars') or 0),
+                ys=float(m.get('yes_ask_size_fp') or 0),ns=float(m.get('yes_bid_size_fp') or 0),
                 close=m['close_time'],at=t.isoformat())
     return result
 
