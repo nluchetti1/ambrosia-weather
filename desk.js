@@ -6,7 +6,7 @@ function statusFor(c){
  const {e,r,side,reasons}=c
  const missing=reasons.some(v=>['Old or closed quote','Station gap','No two-sided quote'].includes(v))
  const conflict=reasons.includes('Model disagreement')||reasons.includes('Forecast conflict')
- if(missing)return ['Insufficient data',reasons.includes('Old or closed quote')?'This price is old or the market is closed. Check the latest price in your app.':reasons.includes('Station gap')?'The station report is old or part of the day is missing. The forecast could miss the real high or low.':'There aren’t enough current offers to compare both prices.',3]
+ if(missing)return [reasons.includes('Old or closed quote')?'Price expired':reasons.includes('Station gap')?'Station data incomplete':'Price comparison unavailable',reasons.includes('Old or closed quote')?'This price is old or the market is closed. Check the latest price in your app.':reasons.includes('Station gap')?'The station report is old or part of the day is missing. The forecast could miss the real high or low.':'Kalshi is missing a buy or sell price. The weather forecast is still available.',3]
  if(conflict)return ['Forecast conflict','The forecast disagrees sharply with the market, other models or station readings. A large difference can mean our forecast is wrong.',2]
  if(!reasons.length)return ['Practice signal',side+' passed the research checks. This is a simulation. We haven’t established that it makes money.',0]
  if(e.days<14)return ['Still learning','We have '+e.days+' of 14 days of results needed for this forecast. No practice signal yet.',1]
@@ -17,6 +17,15 @@ function better(a,b){
  const rank=c=>statusFor(c)[2]
  return rank(a)-rank(b)||(b.gap??-1)-(a.gap??-1)
 }
+function modelBreakdown(r){
+ const row=(name,w,p)=>'<tr><th scope="row">'+safe(name)+'</th><td>'+pct(w)+'</td><td class="yes">'+pct(p)+'</td><td class="no">'+pct(1-p)+'</td></tr>'
+ return '<section style="grid-column:1/-1;min-width:0;margin:6px 0 0;padding:0;background:none;border:0">'+
+ '<table style="font-variant-numeric:tabular-nums"><caption style="text-align:left;font-size:16px;font-weight:700">Model probabilities</caption>'+
+ '<thead><tr><th>Model</th><th>Weight</th><th class="yes">YES</th><th class="no">NO</th></tr></thead>'+
+ '<tbody>'+r.votes.map(([name,,,,w,p])=>row(name,w,p)).join('')+'</tbody>'+
+ '<tfoot style="font-weight:700;background:#081923">'+row('Blend',1,r.p)+'</tfoot></table>'+
+ '<p>Weight shows how much each model counts. Each estimate allows for forecast error, so a model can give YES a chance even if it predicts a temperature outside the range.</p></section>'
+}
 function explain(){
  if(!s)return
  const r=s.rows[idx],two=['YES','NO'].map(side=>check(s,r,side)).sort(better)
@@ -26,7 +35,7 @@ function explain(){
  $('probs').innerHTML=two.sort((a,b)=>b.side.localeCompare(a.side)).map(c=>{
   const y=c.side==='YES'
   return '<div class="outcome '+c.side.toLowerCase()+'"><div class="row">'+c.side+'<strong>'+safe(percent(c.p))+'</strong></div><p>Wins at '+words(r)[y?0:1]+'.</p><small>'+(old?'Price expired':c.valid?'Costs '+Number((100*c.a).toFixed(2))+'¢':'Price unavailable')+'</small></div>'
- }).join('')+'<small>Percentages are our estimates. Kalshi prices are for a $1 payout before fees. Coinbase prices may differ.</small>'
+ }).join('')+'<small>YES and NO show our weighted forecast. Kalshi prices are for a $1 payout before fees. Coinbase prices may differ.</small>'+modelBreakdown(r)
 }
 function scanDesk(){
  if(!data)return
@@ -171,8 +180,8 @@ function renderRain(){
  $('rainAnswer').innerHTML='<div class="k">'+safe(e.station)+' · '+safe(e.date)+'</div><h2>Will '+safe(e.name)+' record more than 0 inches of precipitation?</h2>'+
  (q?'<div class="rule yes"><b>YES wins</b> if the official total is above zero, for example 0.01 inches.</div><div class="rule no"><b>NO wins</b> if the total is zero. A trace or missing daily value counts as zero under these rules.</div><p>Liquid equivalent can include snow. A passing shower elsewhere in town does not count.</p><div class="quote"><b>YES ask '+label(q.ask)+' · NO ask '+label(q.no)+'</b><p>'+clock(q.at,'America/New_York')+' · '+(age(q.at)>15||age(q.close)>=0?'Stale or closed':'Kalshi snapshot')+'</p></div>':'<p class="warn">Forecast only · No verified open contract for this station and date.</p>')+
  '<h3>'+(p==null?'Forecast unavailable':pct(p)+' of paths wet, weighted equally by model')+'</h3>'+
- Object.entries(e.models).map(([k,[hit,count,mean]])=>'<p>'+safe(k)+' · '+hit+' of '+count+' wet · mean '+mean+' in</p>').join('')+
+ Object.entries(e.models).map(([k,[hit,count,mean]])=>'<p>'+'<b>'+safe(k)+'</b> · '+pct(hit/count)+' wet · '+hit+' of '+count+' wet · mean '+mean+' in</p>').join('')+
  (q&&p!=null?'<div class="quote"><p>Vote share minus ask · YES '+(q.ask>0&&q.ask<1?signed(p-q.ask):'—')+' · NO '+(q.no>0&&q.no<1?signed(1-p-q.no):'—')+' · Before costs. This is a comparison, not an expected return.</p></div>':'')+
- '<p>Wet means at least 0.01 inches of modeled liquid equivalent for the local day. These are raw ensemble votes, not calibrated odds. Same-day estimates do not include observed gauge totals.</p><p class="warn">NO TRADE · Rain verification pending</p>'+
+ '<p>Wet means at least 0.01 inches of modeled liquid equivalent for the local day. These are raw ensemble votes, not calibrated odds. Same-day estimates do not include observed gauge totals.</p><p style="color:#8fcaff">Learning mode · We’re checking rain forecasts against results. Rain markets don’t generate practice signals.</p>'+
  (q?'<details><summary>Official contract wording</summary><p>'+safe(q.ticker)+'</p><p>'+safe(q.rule)+'</p><p>'+safe(q.secondary)+'</p></details>':'')
 }
