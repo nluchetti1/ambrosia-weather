@@ -2,7 +2,7 @@ name: Weather dashboard
 on:
   workflow_dispatch:
   schedule:
-    - cron: "27 * * * *"
+    - cron: "2-57/5 * * * *"
   push:
     branches: [main]
 permissions:
@@ -29,10 +29,12 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: model-cache
-          key: forecast-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: forecast-v1-
+          key: forecast-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: forecast-v2-
+      - run: pip install h5py pyproj scikit-learn
+      - run: python -m unittest -v
       - run: python forecast.py
-      - run: mkdir public && cp index.html forecast.json public/
+      - run: mkdir public && cp index.html desk.js forecast.json public/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -15,7 +15,7 @@ FAMILY = dict(GEFS="GFS", EPS="IFS", AIFS="IFS")
 
 def get_series(get,lat,lon):
     params=dict(latitude=lat,longitude=lon,hourly="temperature_2m",
-                temperature_unit="fahrenheit",forecast_days=2,past_days=1)
+                temperature_unit="fahrenheit",forecast_days=3,past_days=1)
     def fetch(keys):
         ensemble = len(keys)==1 and next(iter(keys)) in ENS
         url = ("https://ensemble-api.open-meteo.com/v1/ensemble" if ensemble

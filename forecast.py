@@ -19,7 +19,30 @@ CITIES = {
     "CHI": ("Chicago", "KMDW", 41.786, -87.752, "Chicago"),
     "DEN": ("Denver", "KDEN", 39.846, -104.656, "Denver"),
 }
-import blend
+import blend, signals, rain
+CITIES.update({
+ "AUS":("Austin","KAUS",30.195,-97.67,"Chicago"),
+ "LAX":("Los Angeles","KLAX",33.94,-118.4,"Los_Angeles"),
+ "ATL":("Atlanta","KATL",33.64,-84.43,"New_York"),
+ "BOS":("Boston","KBOS",42.36,-71.01,"New_York"),
+ "DAL":("Dallas","KDFW",32.9,-97.04,"Chicago"),
+ "DC":("Washington DC","KDCA",38.85,-77.04,"New_York"),
+ "EWR":("Newark","KEWR",40.69,-74.17,"New_York"),
+ "HOU":("Houston","KHOU",29.645,-95.28,"Chicago"),
+ "LV":("Las Vegas","KLAS",36.08,-115.15,"Los_Angeles"),
+ "MEM":("Memphis","KMEM",35.04,-89.98,"Chicago"),
+ "MIN":("Minneapolis","KMSP",44.88,-93.23,"Chicago"),
+ "NOLA":("New Orleans","KMSY",29.99,-90.26,"Chicago"),
+ "OKC":("Oklahoma City","KOKC",35.39,-97.6,"Chicago"),
+ "ORL":("Orlando","KMCO",28.43,-81.31,"New_York"),
+ "PHX":("Phoenix","KPHX",33.43,-112.01,"Phoenix"),
+ "SAN":("San Diego","KSAN",32.73,-117.19,"Los_Angeles"),
+ "SATX":("San Antonio","KSAT",29.53,-98.47,"Chicago"),
+ "SDF":("Louisville","KSDF",38.18,-85.74,"Kentucky/Louisville"),
+ "SEA":("Seattle","KSEA",47.45,-122.31,"Los_Angeles"),
+ "SFO":("San Francisco","KSFO",37.62,-122.38,"Los_Angeles"),
+ "TTN":("Trenton","KTTN",40.28,-74.81,"New_York")
+})
 parse = datetime.fromisoformat
 
 
@@ -29,10 +52,10 @@ _market_lock = Lock()
 def get(url, **params):
     if url != API:
         return _read(url, params, 2)
-    # Share a single paced lane across both metrics and all five cities.
+    # Share a single paced lane across both metrics and all cities.
     with _market_lock:
-        time.sleep(1.1)
-        return _read(url, params, 4)
+        time.sleep(.45)
+    return _read(url, params, 4)
 
 
 def _read(url, params, attempts):
@@ -71,7 +94,7 @@ def series_id(city,kind):
     if kind=="low":
         return "KXLOWT"+("NYC" if city=="NY" else city)
     if kind=="high":
-        return "KXHIGH"+city
+        return "KXHIGH"+(city if city in ("NY","PHIL","CHI","DEN","MIA","AUS","LAX") else "T"+city)
     raise ValueError("Unknown temperature metric")
 
 
@@ -92,11 +115,18 @@ def validate(ms, station, kind="high"):
         raise ValueError("Missing upper tail")
 
 
-def inputs(city, now):
+def inputs(city, now, sat, study, fast):
     _, station, lat, lon, zone = CITIES[city]
     tz = ZoneInfo("America/"+zone)
     local = now.astimezone(tz)
-    stamps,series=blend.get_series(get,lat,lon)
+    def models():
+        stamps,series=blend.get_series(get,lat,lon)
+        if not stamps or not series: raise ValueError("No forecast inputs")
+        return stamps,series
+    stamps,series=signals.cached("d2model"+city,now,52,models)
+    detail={}
+    try:env=signals.context(city,CITIES[city],now,get)
+    except Exception:env={}
     times = [parse(t+"+00:00") for t in stamps]
     ix = [i for i,t in enumerate(times) if t.astimezone(tz).date()==local.date()]
     start = local.replace(hour=0,minute=0,second=0,microsecond=0)
@@ -108,6 +138,7 @@ def inputs(city, now):
         for f in get("https://api.weather.gov/stations/"+station+"/observations",limit=100)["features"]:
             p = f["properties"]
             stamp = parse(p["timestamp"])
+            signals.report(p,detail,stamp)
             temp = p["temperature"]
             v = temp["value"]
             if (v is not None and temp["unitCode"].endswith("degC") and -50<v<60
@@ -124,6 +155,7 @@ def inputs(city, now):
             for f in earlier["features"]:
                 p=f["properties"]
                 stamp=parse(p["timestamp"])
+                signals.report(p,detail,stamp)
                 temp=p["temperature"]
                 v=temp["value"]
                 if (start<=stamp<obs[0][0] and v is not None and -50<v<60
@@ -132,7 +164,17 @@ def inputs(city, now):
             obs.sort()
         except (ValueError,OSError,KeyError,TypeError):
             obs.sort()
-    return station,local,stamps,series,times,ix,obs
+    merged=dict(obs)
+    added=0
+    for t,(temp,fields) in fast.result().get(station[1:],{}).items():
+        if t>=start and t not in merged:
+            merged[t]=temp
+            detail[t]=fields
+            added+=1
+    obs=sorted(merged.items())
+    env['rapid']=added
+    a=signals.enrich(city,obs,detail,env,{k:v.result() for k,v in sat.items()},now)
+    return station,local,stamps,series,times,ix,obs,a,study
 
 
 def daily_extreme(past,tail,reported,kind):
@@ -150,7 +192,7 @@ def daily_extreme(past,tail,reported,kind):
 
 
 def weather(city,now,history,kind,shared):
-    station,local,stamps,series,times,ix,obs=shared
+    station,local,stamps,series,times,ix,obs,env,study=shared
     previous=blend.lagged(city,now,history)
     tracks,lags={},{}
     low=kind=="low"
@@ -199,7 +241,11 @@ def weather(city,now,history,kind,shared):
     groups,weights,training=blend.pool(peaks,city,history,now)
     baseline=[peaks[k] for k in blend.CONTROL if k in peaks]
     centers={k:st.mean(v) for k,v in groups.items()}
-    return dict(peaks=centers,groups=groups,weights=weights,training=training,
+    env=dict(env)
+    if fresh and 'HRRR' in series:
+        v=series['HRRR'][j0:=max(i for i in ix if times[i]<=obs[-1][0])]
+        if v!=None:env['error']=round(v-latest,1)
+    return dict(env=env,ml=study.get(kind),peaks=centers,groups=groups,weights=weights,training=training,
                 tracks=tracks,lags=lags,baseline=baseline,version=2,sigma=sigma,kind=kind,latest=latest,covered=covered,
                 **{kind:reported},
                 time=obs[-1][0].isoformat() if obs else None,fresh=fresh,
@@ -225,15 +271,36 @@ def metric_history(archive,kind):
     return {k:d for k,d in archive.items() if d["first"].get("kind","high")==kind}
 
 
-def scan(city,now,archive,kind,shared):
+def scan(city,now,archive,kind,shared,lead,book):
+    archive={k:v for k,v in archive.items() if v['first'].get('lead',0)==lead}
     history=metric_history(archive,kind)
-    w=weather(city,now,history,kind,shared.result())
+    inputs_day=shared.result()
+    if lead:
+        station,local,stamps,series,times,_,_,_,_=inputs_day
+        target=(local+timedelta(days=1)).replace(hour=0,minute=0,second=0,microsecond=0)
+        ix=[i for i,t in enumerate(times) if t.astimezone(local.tzinfo).date()==target.date()]
+        if len(ix)!=round(((target+timedelta(days=1)).timestamp()-target.timestamp())/3600):
+            raise ValueError('Incomplete next day')
+        inputs_day=station,target,stamps,series,times,ix,[],{},{}
+    w=weather(city,now,history,kind,inputs_day)
+    w['lead']=lead
+    if lead:w['sigma']=3.2
     series=series_id(city,kind)
     event=series+"-"+parse(w["local"]).strftime("%y%b%d").upper()
-    data=get(API,series_ticker=series,status="open")
+    data,fetched=book.result()
     ms = [m for m in data["markets"] if m["event_ticker"]==event and m["status"]=="active"]
     validate(ms,w["station"],kind)
-    fetched = datetime.now(timezone.utc)
+    if fetched.astimezone(ZoneInfo("America/"+CITIES[city][-1])).date()+timedelta(days=lead)!=parse(w["local"]).date():
+        raise ValueError("Local date changed")
+    hourly=parse(w["local"]).hour
+    delta=signals.adjust(w["env"],hourly,kind,24-hourly) if w["fresh"] else 0
+    adjusted=dict(w,groups={k:[v+delta for v in vals] for k,vals in w["groups"].items()})
+    ml=w["ml"]
+    if ml:
+        l,med,u=ml["q"]
+        # Keep station observations as a soft constraint on the historical challenger.
+        if w[kind]!=None: med=(max if kind=="high" else min)(med,w[kind])
+        machine=dict(peaks={"mos":med},sigma=max(1.2,(u-l)/2.563),**{kind:w[kind]})
     rows = []
     for m in ms:
         if not parse(m["open_time"])<=fetched<parse(m["close_time"]):
@@ -243,7 +310,10 @@ def scan(city,now,archive,kind,shared):
         ask=float(m.get("yes_ask_dollars") or 0)
         if not 0<=ask<=1:
             raise ValueError("Invalid quote")
-        rows.append(dict(ticker=m["ticker"],rule=m["rules_primary"],
+        bid,no,nb,ys,ns=[float(m.get(k) or 0) for k in ("yes_bid_dollars","no_ask_dollars","no_bid_dollars","yes_ask_size_fp","yes_bid_size_fp")]
+        if not (0<=bid<=ask<=1 and 0<=nb<=no<=1): raise ValueError("Invalid book")
+        rows.append(dict(bid=bid,no=no,nb=nb,ys=ys,ns=ns,now=probability(adjusted,a,b)[0],
+                         ml=probability(machine,a,b) if ml else None,ticker=m["ticker"],rule=m["rules_primary"],
                          lo=a if math.isfinite(a) else None,hi=b if math.isfinite(b) else None,
                          votes=blend.votes(w,a,b),p=p,components=components,ask=ask))
     if not math.isclose(sum(r["p"] for r in rows),1):
@@ -251,7 +321,20 @@ def scan(city,now,archive,kind,shared):
     for k,group in w["groups"].items():
         if sum(r["votes"]["counts"][k] for r in rows)!=len(group) or sum(r["votes"]["sources"][k] for r in rows)!=1:
             raise ValueError("Forecast votes must cover exactly one bin per path and source")
-    return dict(w,event=event,rows=rows,at=fetched.isoformat())
+    center=sum(w["weights"][k]*v for k,v in w["peaks"].items())
+    thresholds=[[n,round(probability(w,n,math.inf)[0],5)] for n in range(int(center)-7,int(center)+9)]
+    old=archive.get(event+("_next" if lead else ""),{}).get("samples",{})
+    for r in rows:
+        r["moves"]=[]
+        for mins,tolerance in [(5,2),(15,4),(60,10)]:
+            target=fetched-timedelta(minutes=mins)
+            points=[q for q in old.values() if r["ticker"] in q.get("prices",{}) and abs((parse(q["at"])-target).total_seconds())<=60*tolerance]
+            if not points:r["moves"].append(None);continue
+            q=min(points,key=lambda q:abs((parse(q["at"])-target).total_seconds()))
+            y,n,p=q["prices"][r["ticker"]]
+            r["moves"].append([round(r["ask"]-y,4),round(r["no"]-n,4),round(r["p"]-p,4),round((fetched-parse(q["at"])).total_seconds()/60)])
+    return dict(w,thresholds=thresholds,delta=delta,close=min(m["close_time"] for m in ms),
+                spread=round(st.pstdev(w["peaks"].values()),2),days=max(w["training"].values(),default=0),event=event,rows=rows,at=fetched.isoformat())
 
 
 PLACES = dict(NY="New York City’s Central Park", PHIL="Philadelphia International Airport",
@@ -266,10 +349,11 @@ def display(s):
         v = r["votes"]
         votes = [[k, hit, v["counts"][k], len(s["groups"][k]), round(s["weights"][k],6),
                   round(r["components"][k],6)] for k,hit in v["sources"].items()]
-        rows.append(dict(lo=r["lo"], hi=r["hi"], ticker=r["ticker"], rule=r["rule"],
+        rows.append(dict(**{k:r[k] for k in ("bid","no","nb","ys","ns","now","ml","moves")},lo=r["lo"], hi=r["hi"], ticker=r["ticker"], rule=r["rule"],
                          p=round(r["p"],6), ask=r["ask"], votes=votes,
                          total=v["total"], weighted=round(v["weighted"],6)))
-    return dict(kind=kind, city=city, station=s["station"], place=PLACES[city],
+    return dict(kind=kind, city=city, station=s["station"], place=PLACES.get(city,CITIES[city][0]+" ("+s["station"]+")"),
+                **{k:s[k] for k in ("lead","thresholds","delta","env","ml","close","spread","days","latest","time")},
                 date=parse(s["local"]).strftime("%b %d, %Y"), zone="America/"+CITIES[city][-1],
                 forecast=round(sum(s["weights"][k]*v for k,v in s["peaks"].items()),3),
                 observed=s[kind], at=s["at"], fresh=s["fresh"] and s["covered"], rows=rows)
@@ -285,10 +369,36 @@ def main():
     path = STORE/"state.json"
     state = json.loads(path.read_text()) if path.exists() else {}
     state = {k:d for k,d in state.items() if now-parse(d["first"]["at"])<timedelta(days=46)}
+    study={}
+    pending=[]
+    for city,info in CITIES.items():
+        path_ml=STORE/("mos"+city+".json")
+        if path_ml.exists():
+            obj=json.loads(path_ml.read_text())
+            if obj.get("date")==str(now.astimezone(ZoneInfo("America/"+info[-1])).date()):
+                study[city]=obj["output"]
+                continue
+        pending.append(city)
+    def fit(city):
+        try:
+            o=signals.train(city,CITIES[city],now,get)
+            (STORE/("mos"+city+".json")).write_text(json.dumps(dict(date=str(now.astimezone(ZoneInfo("America/"+CITIES[city][-1])).date()),output=o)))
+            study[city]=o
+        except Exception as exc:print("Training deferred",city,str(exc)[:110])
+    with ThreadPoolExecutor(4) as workers:
+        list(workers.map(fit,pending[:4]))
+    now=datetime.now(timezone.utc)
     current = []
-    with ThreadPoolExecutor(5) as pool:
-        shared = {c:pool.submit(inputs,c,now) for c in CITIES}
-        jobs = {(k,c):pool.submit(scan,c,now,state,k,shared[c]) for k in ("high","low") for c in CITIES}
+    def market(k,c):
+        return get(API,series_ticker=series_id(c,k),status='open'),datetime.now(timezone.utc)
+    with ThreadPoolExecutor(10) as pool:
+        rain_job=pool.submit(rain.collect,CITIES,now,get,API)
+        fast=pool.submit(signals.fast_reports,CITIES,now)
+        sat={key:pool.submit(signals.satellite,CITIES,now,prod,field)
+             for key,prod,field in [("cloud","ACMC","BCM"),("solar","DSRF","DSR")]}
+        shared = {c:pool.submit(inputs,c,now,sat,study.get(c,{}),fast) for c in CITIES}
+        books={(k,c):pool.submit(market,k,c) for k in ("high","low") for c in CITIES}
+        jobs={(k,c,d):pool.submit(scan,c,now,state,k,shared[c],d,books[k,c]) for d in (0,1) for k,c in books}
         for key,job in jobs.items():
             try:
                 current.append(job.result())
@@ -298,17 +408,21 @@ def main():
         raise SystemExit("No verified markets. Retaining previous deployment.")
     # Independently train on public outcomes. Only the current display goes to Pages.
     for s in current:
-        first = {k:s[k] for k in ("city","kind","at","weights")}
+        first = {k:s[k] for k in ("city","kind","at","weights","lead")}
         first["rows"] = [dict(ticker=r["ticker"],components=r["components"]) for r in s["rows"]]
-        d = state.setdefault(s["event"],dict(first=first,samples={}))
+        d = state.setdefault(s["event"]+("_next" if s["lead"] else ""),dict(first=first,samples={}))
         if "paired" not in d:
             d["paired"] = first
-        d["samples"][s["at"]] = dict(at=s["at"],tracks=s["tracks"])
+        d["samples"][s["at"]] = dict(at=s["at"],tracks=s["tracks"],prices={r["ticker"]:[r["ask"],r["no"],r["p"]] for r in s["rows"]})
     active = {s["event"] for s in current}
-    for event,d in state.items():
+    tries=0
+    for cache_id,d in state.items():
+        event=cache_id.removesuffix("_next")
         d["samples"] = {k:v for k,v in d["samples"].items() if now-parse(k)<timedelta(hours=10)}
         if "settled" in d or event in active or now-parse(d["first"]["at"])>timedelta(days=5):
             continue
+        if tries>=10 or (now.hour%2 and parse(d["first"]["at"]).date()<now.date()-timedelta(days=1)):continue
+        tries+=1
         try:
             results = {m["ticker"]:m["result"] for m in get(API,event_ticker=event)["markets"]
                        if m["status"]=="finalized"}
@@ -320,7 +434,12 @@ def main():
             print("Result pending",event)
     path.write_text(json.dumps(state,allow_nan=False))
     events = [display(s) for s in current]
-    (ROOT/"forecast.json").write_text(json.dumps(payload(events),allow_nan=False,ensure_ascii=False))
+    try:rain_rows=rain_job.result()
+    except Exception as exc:
+        print("Rain unavailable",exc)
+        rain_rows=[]
+    print("Rain",len(rain_rows),"station days",sum(bool(r["quote"]) for r in rain_rows),"contracts")
+    (ROOT/"forecast.json").write_text(json.dumps(dict(payload(events),rain=rain_rows),allow_nan=False,ensure_ascii=False))
     print(len(events),"markets,",sum(len(e["rows"]) for e in events),"contracts")
 
 

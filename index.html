@@ -24,23 +24,66 @@ article,aside,details{padding:20px;border-radius:16px;background:#102432;border:
 #test{background:#0b1a26;margin:17px 0;padding:14px;border-radius:10px}input{width:85px;padding:8px}output{display:block;margin-top:9px;font-size:14px}
 details{margin-top:14px;padding:14px 16px}summary{cursor:pointer;font-weight:600;flex-wrap:nowrap}summary:after{content:'＋'}details[open] summary:after{content:'−'}table{border-collapse:collapse;width:100%;text-align:right;font-size:13px}td,th{padding:7px 0;border-bottom:1px solid #2d414e}td:first-child,th:first-child{text-align:left}footer{margin-top:22px}.warn{color:#ffca85}#meta{overflow-wrap:anywhere}
 @media(max-width:720px){body{padding:16px 14px}#layout{grid-template-columns:1fr;gap:12px}#choices{grid-template-columns:repeat(2,1fr)}#choices button{font-size:13px;padding:8px;grid-template-columns:1fr;text-align:center;gap:0}#choices button span{font-size:12px}article,aside{padding:14px}#filters{grid-template-columns:1fr 1fr}select{grid-column:1/-1}header{gap:5px;margin-bottom:12px}#brief{margin:14px 0}#test{padding:10px}.row{gap:5px}h2{margin-bottom:12px}}
+
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:6px;margin:15px 0}
+.tiles div,.quote{background:#091c2b;border-radius:9px;padding:10px;margin:4px 0}
+.tiles b,#board small{display:block}
+#board{max-height:365px;overflow:auto;margin-top:12px}
+#board button{width:100%;display:flex;text-align:left;justify-content:space-between;margin:3px 0;gap:6px;padding:10px}
+#board button span+span{text-align:right;flex-shrink:0}
+#board button b{font-size:14px}
+#watch{font-size:13px;color:#ffda94}
+#scanner{margin:0 0 18px;border-color:#386270}
+#scanner label{font-size:13px}
+input[type=checkbox]{width:16px;min-height:16px;vertical-align:middle;accent-color:#61e3c8}
+#which,#side{width:auto}
+#answer{scroll-margin-top:12px}
+.lad{display:grid;grid-template-columns:70px 1fr 60px;gap:12px;align-items:center;text-align:right}
+.lad .meter{margin:8px 0}
+#cost,#payout{width:100%;max-width:110px}
+#book,#ml{margin:15px 0}
+#ml{border-top:1px solid #315162;padding-top:12px}
+@media(max-width:500px){.tiles{grid-template-columns:1fr 1fr}#board button{padding:6px}#board small{font-size:11px}#board button b{font-size:12px}#board button span+span{font-size:13px}table{font-size:12px}}
+#dates{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:14px}
+#dates button{padding:8px 3px;font-size:14px}
+#rainAnswer,#rainCity{margin-top:14px}
+#rainList button{width:100%;margin-top:6px;text-align:left;font-size:14px}
+#rainAnswer p{overflow-wrap:anywhere}
+#rainBtn[aria-pressed=true]{background:#bdb9ff}
 </style>
 <header><div><div class="k">Weather markets</div><h1>Ambrosia Edge</h1></div><div id="stamp" class="sub">Loading forecasts…</div></header>
 <main hidden>
+<div id="dates"><button id="today" aria-pressed="true">Today</button><button id="tomorrow" aria-pressed="false">Tomorrow</button><button id="rainBtn" aria-pressed="false">Will it rain?</button></div>
+<section id="rainView" hidden><div class="row"><h3>Daily precipitation</h3><button id="back">Temperature</button></div><p id="rainCount"></p><select id="rainCity" aria-label="Rain city"></select><article id="rainAnswer"></article><details><summary>All rain markets</summary><div id="rainList"></div></details></section>
+<section id="tempView"><details id="scanner"><summary>Market scanner <span id="watch"></span></summary>
+<p id="scanNote"></p>
+<div class="row"><select id="which" aria-label="Contract side"><option>Both</option><option>YES</option><option>NO</option></select>
+<label><input type="checkbox" id="only"> Passing only</label>
+<label><input type="checkbox" id="bell"> Alerts while open</label></div>
+<p>Ranked by estimated net value per $1 payout. Tap any row to inspect it. The paper filter requires 14 verified days, recent quotes and observations, a spread ≤5¢, limited model disagreement and ≥8¢ estimated margin. It does not establish profitability.</p>
+<div id="board"></div><p>Alerts update on this page. Vibration and device notifications depend on browser support and permission.</p></details>
 <div id="filters"><button id="high">Daily high</button><button id="low">Daily low</button><select id="city" aria-label="City"></select></div>
 <div id="brief"></div>
 <div id="layout"><aside><h3>Choose a temperature range</h3><p>Only one range can win YES. Every other range wins NO. The percentage is our forecast for YES.</p><div id="choices"></div></aside>
 <article><div id="answer"></div>
 <div id="test"><div class="row"><label for="sample" id="prompt"></label><span><input type="number" id="sample" step="1" inputmode="numeric" aria-label="Example official temperature"> °F</span></div><output id="out" for="sample" aria-live="polite"></output></div>
-<div id="probs"></div>
+<div id="probs"></div><div id="book"></div><p>Illustrative friction per contract · 7¢ × ask × (1 − ask), rounded up to a cent, plus 1¢ slippage. These are Kalshi snapshots. Check actual Coinbase costs and eligibility separately.</p>
+<details><summary>Check my Coinbase price</summary><p>Enter the total purchase cost including fees and the total payout if correct after fees, including returned stake. These stay in your browser.</p>
+<div class="row"><select id="side" aria-label="Side"><option>YES</option><option>NO</option></select><label>Cost $ <input type="number" step=".01" id="cost"></label><label>Payout $ <input type="number" step=".01" id="payout"></label></div><output id="calc"></output></details>
+<div id="ml"></div>
 </article></div>
+<section id="more">
+<details><summary>Temperature thresholds</summary><div id="ladder"></div></details>
+<details><summary>Station, GOES and nowcast</summary><div id="wx"></div></details>
+<details><summary>Price and probability changes</summary><div id="moves"></div></details></section>
 <details id="models"><summary>Model votes and weights</summary><div id="votes"></div></details>
 <details id="rules"><summary>Official contract wording</summary><div id="meta"></div></details>
 <details><summary>How to read the numbers</summary><p><b>Forecast probability</b> includes uncertainty around each model’s high or low. A two-degree range can have a low chance even when several models predict it.</p><p><b>Model votes</b> count one forecast per source. Each ensemble votes with its average. The individual paths include related forecasts, so they aren’t independent.</p><p><b>Kalshi YES ask</b> is the quoted cost of one YES contract before fees at the time shown. Prices can change. Coinbase availability, prices and fees may differ. Verify the date, range and settlement rules in your app.</p></details>
-</main>
-<footer>Experimental forecasts · No orders placed here. Weather data from <a href="https://open-meteo.com/">Open-Meteo</a> and <a href="https://www.weather.gov/">NWS</a>. Contract rules and quoted prices from Kalshi. The Weather Company is the settlement source for the contracts shown.</footer>
+</section></main>
+<footer>Experimental forecasts · No orders placed here. Satellite data from NOAA GOES-19. Climate and rapid reports from Iowa Environmental Mesonet. Weather data from <a href="https://open-meteo.com/">Open-Meteo</a> and <a href="https://www.weather.gov/">NWS</a>. Contract rules and quoted prices from Kalshi. Check each contract’s settlement terms. Market availability on Coinbase may differ.</footer>
+<script>const $=id=>document.getElementById(id)</script><script src="desk.js"></script>
 <script>
-const $=id=>document.getElementById(id), safe=v=>String(v).replace(/[&<>"']/g,k=>'&#'+k.charCodeAt(0)+';')
+const safe=v=>String(v).replace(/[&<>"']/g,k=>'&#'+k.charCodeAt(0)+';')
 const F=n=>n+'°F', pct=p=>(100*p).toFixed(1)+'%', clock=(t,z)=>new Date(t).toLocaleString('en-US',{timeZone:z,month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})
 let data,kind='high',s,idx=0
 function words(r){
@@ -56,6 +99,7 @@ function test(){
 }
 function choose(i){
  idx=i
+ desk()
  const r=s.rows[i], [yes,no,ex]=words(r), metric=kind==='high'?'highest':'lowest'
  Array.from($('choices').children).forEach((b,k)=>b.setAttribute('aria-pressed',k===i))
  $('answer').innerHTML='<div class="k">Contract '+(i+1)+' of '+s.rows.length+' · '+safe(s.station)+'</div><h2>Will the '+metric+' temperature at '+safe(s.place)+' on '+safe(s.date)+' be '+yes+'?</h2><div class="rule yes"><b>YES wins</b><span> if the final daily '+kind+' is '+yes+'.</span></div><div class="rule no"><b>NO wins</b><span> if it is '+no+'.</span></div>'
@@ -70,11 +114,11 @@ function choose(i){
 function show(k){
  kind=k
  for(const id of ['high','low'])$(id).setAttribute('aria-pressed',id===k)
- s=data.events.find(t=>t.kind===kind&&t.city===$('city').value)
- for(const id of ['layout','rules','models'])$(id).style.display=s?'':'none'
+ s=data.events.find(t=>t.lead===lead&&t.kind===kind&&t.city===$('city').value)
+ for(const id of ['layout','rules','models','more'])$(id).style.display=s?'':'none'
  if(!s){$('brief').textContent='No verified contract for this selection in this update.';return}
  const hot=k==='high',extreme=hot?'highest':'lowest'
- $('brief').innerHTML='<div class="row"><div><h3>'+safe(s.place)+' · '+safe(s.date)+'</h3><p>'+safe(s.station)+' · Local calendar day</p></div><strong class="temp">'+F(s.forecast.toFixed(1))+' <small>forecast '+kind+'</small></strong></div><p>The '+extreme+' reading for the whole day decides the result. '+(hot?'If it hits 44°F and later reaches 47°F, the high is at least 47°F.':'A colder evening can replace the morning low. If it falls from 32°F to 28°F, the low is at most 28°F.')+'</p>'+(s.observed==null?'':'<p>Station '+kind+' so far '+F(s.observed.toFixed(1))+' · Preliminary</p>')+(s.fresh?'':'<p class="warn">Station data is stale or incomplete.</p>')
+ $('brief').innerHTML='<div class="row"><div><h3>'+safe(s.place)+' · '+safe(s.date)+'</h3><p>'+safe(s.station)+' · Local calendar day</p></div><strong class="temp">'+F(s.forecast.toFixed(1))+' <small>forecast '+kind+'</small></strong></div><p>The '+extreme+' reading for the whole day decides the result. '+(hot?'If it hits 44°F and later reaches 47°F, the high is at least 47°F.':'A colder evening can replace the morning low. If it falls from 32°F to 28°F, the low is at most 28°F.')+'</p>'+(s.observed==null?'':'<p>Station '+kind+' so far '+F(s.observed.toFixed(1))+' · Preliminary</p>')+(s.lead?'<p>Next-day forecast · Today’s observations are excluded. Training and verification are separate for this horizon.</p>':s.fresh?'':'<p class="warn">Station data is stale or incomplete.</p>')
  $('choices').replaceChildren()
  s.rows.forEach((r,i)=>{const b=document.createElement('button');b.innerHTML='<strong>'+words(r)[0]+'</strong><span>'+pct(r.p)+' YES</span>';b.onclick=()=>choose(i);$('choices').append(b)})
  choose(s.rows.reduce((j,r,i)=>r.p>s.rows[j].p?i:j,0))
@@ -89,7 +133,10 @@ fetch('forecast.json',{cache:'no-store'}).then(r=>r.json()).then(d=>{
  $('stamp').textContent='Updated '+clock(d.at,'America/New_York')
  if(Date.now()-Date.parse(d.at)>7200000){$('stamp').className='warn';$('stamp').textContent+=' · Older than 2 hours'}
  $('city').value=d.events[0].city
+ lead=d.events[0].lead
+ setDates()
  show(d.events[0].kind)
+ refresh()
  document.querySelector('main').hidden=false
 }).catch(()=>{$('stamp').textContent='Forecast unavailable. Please reload the page.'})
 </script></html>
