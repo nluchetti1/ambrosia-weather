@@ -71,9 +71,6 @@ def totals(h,zone):
 
 def collect(cities,now,get,api):
     locations={**cities,**EXTRA}
-    from rainfeeds import refs
-    try:cached("refsRain1",now,90,lambda:refs({k:locations[k] for k in SITES},now))
-    except Exception as exc:print("REFS unavailable",exc)
     markets=[]
     cursor=''
     for i in range(5):
@@ -81,7 +78,15 @@ def collect(cities,now,get,api):
         markets.extend(page['markets'])
         cursor=page.get('cursor')
         if not cursor:break
+    import rainfeeds as rf, rainblend as rb, json
+    sites={k:locations[k] for k in SITES}
+    def optional(key,ttl,fn):
+        try:return cached(key,now,ttl,fn)
+        except Exception as exc:
+            print('Rain optional',key,str(exc)[:90])
+            return {}
     def city_data(city):
+
         name,station,lat,lon,tz=locations[city]
         zone=ZoneInfo('America/'+tz)
         today=now.astimezone(zone).date()
@@ -89,19 +94,24 @@ def collect(cities,now,get,api):
         except Exception as exc:
             print("Rain listings unavailable",city,str(exc)[:70])
             book=None
-        def models():
-            out={}
-            for label,model in [('GEFS','gfs025'),('EPS','ecmwf_ifs025')]:
-                try:
-                    h=get('https://ensemble-api.open-meteo.com/v1/ensemble',latitude=lat,longitude=lon,
-                          hourly='precipitation',models=model,forecast_days=3,past_days=1)['hourly']
-                    out[label]=totals(h,zone)
-                except Exception as exc:print("Rain input missing",city,label,str(exc)[:70])
-            return out
-        wx=cached('daily'+station,now,175,models)
+        feeds=rb.inputs(locations[city],now,get)
         days=sorted({str(today),str(today+timedelta(days=1)),*(book or {})})
-        return [dict(city=city,name=name,station=station,date=day,lead=(datetime.fromisoformat(day).date()-today).days,
-            quote=(book or {}).get(day),checked=book is not None,models={k:v[day] for k,v in wx.items() if day in v})
-            for day in days if day>=str(today)]
-    with ThreadPoolExecutor(4) as pool:return [e for group in pool.map(city_data,SITES) for e in group]
-
+        return [(dict(city=city,name=name,station=station,date=day,lead=(datetime.fromisoformat(day).date()-today).days,
+             quote=(book or {}).get(day),checked=book is not None,models={}),feeds,zone) for day in days if day>=str(today)]
+    with ThreadPoolExecutor(8) as pool:
+        ref=pool.submit(optional,'refsRain1',90,lambda:rf.refs(sites,now))
+        radar=pool.submit(optional,'mrmsRain',4,lambda:rf.radar(sites,now))
+        obs=pool.submit(optional,'asosRain',8,lambda:rf.gauge_reports(sites,now,get))
+        path,rows=rb.history(now,get,api)
+        groups=list(pool.map(city_data,SITES))
+    print('Rain feeds',len(ref.result().get('frames',[])),'REFS frames',len(radar.result()),'MRMS sites',len(obs.result()),'ASOS sites')
+    result=[]
+    for group in groups:
+        for e,feeds,zone in group:
+            try:
+                rb.add(e,feeds,zone,now,obs.result(),radar.result(),ref.result())
+                rb.fit(e,rows,now,zone)
+                result.append(e)
+            except Exception as ex:print('Rain city unavailable',e['city'],str(ex)[:100])
+    path.write_text(json.dumps(rows,allow_nan=False))
+    return result

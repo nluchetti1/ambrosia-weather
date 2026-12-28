@@ -1,5 +1,5 @@
 """Shared CONUS feeds. Only public observations and forecasts enter this module."""
-import gzip, re
+import gzip, re, time
 from datetime import datetime, timedelta, timezone
 from urllib.request import urlopen, Request
 from signals import cached
@@ -16,6 +16,8 @@ def read(url,span=None):
 
 def refs(sites,now):
     import eccodes as ec
+    deadline=time.monotonic()+115
+    indices={}
     base=now.replace(hour=now.hour//6*6,minute=0,second=0,microsecond=0)
     # Inspect the actual accumulation interval. Never treat a multi-hour mean as a PoP.
     for back in (0,6,12):
@@ -37,10 +39,13 @@ def refs(sites,now):
                 end=int(lines[i+1].split(':')[1])-1 if i+1<len(lines) else ''
                 g=ec.codes_new_from_message(read(url,f'bytes={start}-{end}'))
                 try:
-                    vals={}
-                    for k,(_,_,lat,lon,_) in sites.items():
-                        pt=ec.codes_grib_find_nearest(g,lat,lon)[0]
-                        if pt['distance']<=5 and 0<=pt['value']<600:vals[k]=round(pt['value'],3)
+                    grid=ec.codes_get(g,'md5GridSection')
+                    if grid not in indices:
+                        points=ec.codes_grib_find_nearest_multiple(g,False,[s[2] for s in sites.values()],[s[3] for s in sites.values()])
+                        indices[grid]={k:pt['index'] for k,pt in zip(sites,points) if pt['distance']<=5}
+                    ix=indices[grid]
+                    values=ec.codes_get_elements(g,'values',list(ix.values()))
+                    vals={k:round(float(v),3) for k,v in zip(ix,values) if 0<=v<600}
                     return dict(hours=length,mm=vals,end=(cycle+timedelta(hours=h)).isoformat())
                 finally:ec.codes_release(g)
             try:
@@ -53,6 +58,7 @@ def refs(sites,now):
             frames=[sample]
             # Retain distinct, non-overlapping accumulation windows for both days.
             for hour in range(step,61,step):
+                if time.monotonic()>deadline:break
                 if hour==24 or cycle+timedelta(hours=hour)<=now:continue
                 try:
                     item=fetch(hour)
@@ -104,7 +110,8 @@ def track(a,b,lat,minutes):
     valid=(b>=0)&(b<500)
     if not valid[50,50]:return None
     wet=valid&(b>=.5)
-    out=dict(rate=round(float(b[50,50]),2),near=round(float(dist[wet].min()),1) if wet.any() else None)
+    nearby=wet&(dist<=30)
+    out=dict(rate=round(float(b[50,50]),2),near=round(float(dist[nearby].min()),1) if nearby.any() else None)
     if a is None or not 6<=minutes<=16 or wet.sum()<20:return out
     old=np.log1p(np.where((a>=.5)&(a<500),a,0))
     new=np.log1p(np.where(wet,b,0))[15:-15,15:-15]

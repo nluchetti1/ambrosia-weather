@@ -156,8 +156,37 @@ $('rainBtn').onclick=()=>{const c=$('city').value;switchDay(lead,!rainOpen);if(r
 $('back').onclick=()=>switchDay(lead,false)
 $('rainCity').onchange=renderRain
 function rainChance(e){
+ if(e.blend)return e.blend.p
  const v=Object.values(e.models)
  return v.length?v.reduce((sum,[hits,n])=>sum+hits/n,0)/v.length:null
+}
+function rainDetail(e){
+ const b=e.blend, rem=e.remaining, obs=e.gauge, radar=e.radar, ref=e.refs
+ const time=t=>clock(t,e.zone||'America/New_York')
+ const amount=z=>z==null?'—':z===0?'0':z<.0254?'&lt;0.001':(z/25.4).toFixed(3)
+ const area=Object.entries(rem?.area||e.area||{})
+ const extra=rem?rainChance(rem):null
+ let html='<div class="quote"><div class="row"><b>Full day</b><strong class="yes">'+(rainChance(e)==null?'Unavailable':pct(rainChance(e))+' wet')+'</strong></div>'
+ if(rem)html+='<div class="row"><b>Rest of today</b><strong>'+(extra==null?'Unavailable':pct(extra)+' wet')+'</strong></div><p>From '+time(rem.at)+' to midnight. Ensemble share predicting another 0.01″ or more. The current hour is prorated.</p>'
+ html+='</div><p>Wet means at least 0.01″ of liquid. Full-day guidance includes modeled hours already past. It cannot confirm what fell.</p>'
+ if(rem){
+  html+='<h3>At the station</h3><p>'+(obs?(obs.wet?'ASOS reported '+(obs.wet[1]/100).toFixed(2)+'″ for the hour ending '+time(obs.wet[0])+'.':'No measurable hourly total found in available ASOS reports. Gaps are possible.')+' Latest report '+time(obs.at)+'.':'ASOS reports unavailable.')+'</p>'
+  html+='<p>'+(radar?'MRMS radar · '+time(radar.at)+' · '+radar.rate+' mm/h at station. '+(radar.near==null?'No echoes ≥0.5 mm/h detected within 30 km.':'Nearest echo ≥0.5 mm/h was '+radar.near+' km away. ')+
+  (age(radar.at)>20?'Radar is stale.':!('eta' in radar)?'Motion estimate unavailable.':radar.eta==null?'No crossing projected within 30 minutes of that scan.':radar.eta===0?'Echo over station at scan time.':'Possible crossing near '+time(Date.parse(radar.at)+60000*radar.eta)+'.'):'MRMS radar unavailable.')+'</p><small>Radar extrapolates recent movement. Neither radar nor preliminary gauge reports settle the contract.</small>'
+ }
+ html+='<h3>Model probabilities</h3><table><thead><tr><th>Source</th><th>Wet</th><th>Dry</th><th>Weight</th></tr></thead><tbody>'
+ const probs=b?.prob||Object.fromEntries(Object.entries(e.models).map(([k,[h,n]])=>[k,h/n]))
+ for(const [k,p] of Object.entries(probs))html+='<tr><th>'+safe(k)+'</th><td class="yes">'+pct(p)+'</td><td class="no">'+pct(1-p)+'</td><td>'+pct(b?.weights[k]??1/Object.keys(probs).length)+'</td></tr>'
+ html+='</tbody></table><p>'+Object.entries(e.models).map(([k,[h,n,z]])=>safe(k)+' · '+h+'/'+n+' wet · mean '+z+'″').join('<br>')+'</p>'
+ html+='<p>GEFS and EPS show member percentages. Other sources earn weight only after testing against settled days. These estimates can be wrong.</p>'
+ html+='<h3>Rainfall forecasts · inches</h3><table><tr><th>Model</th><th>Full day</th>'+(rem?'<th>Remaining</th>':'')+'</tr>'
+ for(const k of ['HRRR','RRFS','NBM','GFS','IFS','AIFS','ICON','GEM'])html+='<tr><th>'+k+'</th><td>'+amount(e.mm?.[k])+'</td>'+(rem?'<td>'+amount(rem.mm[k])+'</td>':'')+'</tr>'
+ html+='</table><small>— means incomplete coverage. Amounts are rounded.</small>'
+ html+='<p>'+(ref?'REFS '+safe(ref.product)+' · '+amount(ref.mm)+'″ over '+ref.hours+' forecast hours through '+time(ref.end)+'. Run '+time(ref.run)+'.':'REFS precipitation unavailable for this window.')+'</p>'
+ if(e.peak)html+='<p>NBM peak hourly chance · '+e.peak.p+'% for the hour ending '+time(e.peak.end)+'.</p>'
+ html+='<h3>Nearby rain · '+(rem?'rest of today':'full day')+'</h3>'
+ html+=area.length?'<div class="row">'+area.map(([km,p])=>'<span>'+km+' km<br><b>'+pct(p)+'</b></span>').join('')+'</div><p>Share of sampled points with ≥0.01″ within each radius. Uses available HRRR and RRFS forecasts at the center and four directions per ring. Nearby rain can miss the station.</p>':'<p>No complete nearby forecast.</p>'
+ return html+'<p style="color:#8fcaff">Learning mode · '+(b?.days||0)+' settled days for this station and forecast window in the past 45 days. No rain practice signals.</p>'
 }
 function renderRain(){
  const rows=(data.rain||[]).filter(e=>e.lead===lead).sort((a,b)=>a.name.localeCompare(b.name))
@@ -179,9 +208,8 @@ function renderRain(){
  const label=v=>v>0&&v<1?cents(v):'Unavailable'
  $('rainAnswer').innerHTML='<div class="k">'+safe(e.station)+' · '+safe(e.date)+'</div><h2>Will '+safe(e.name)+' record more than 0 inches of precipitation?</h2>'+
  (q?'<div class="rule yes"><b>YES wins</b> if the official total is above zero, for example 0.01 inches.</div><div class="rule no"><b>NO wins</b> if the total is zero. A trace or missing daily value counts as zero under these rules.</div><p>Liquid equivalent can include snow. A passing shower elsewhere in town does not count.</p><div class="quote"><b>YES ask '+label(q.ask)+' · NO ask '+label(q.no)+'</b><p>'+clock(q.at,'America/New_York')+' · '+(age(q.at)>15||age(q.close)>=0?'Stale or closed':'Kalshi snapshot')+'</p></div>':'<p class="warn">Forecast only · No verified open contract for this station and date.</p>')+
- '<h3>'+(p==null?'Forecast unavailable':pct(p)+' of paths wet, weighted equally by model')+'</h3>'+
- Object.entries(e.models).map(([k,[hit,count,mean]])=>'<p>'+'<b>'+safe(k)+'</b> · '+pct(hit/count)+' wet · '+hit+' of '+count+' wet · mean '+mean+' in</p>').join('')+
- (q&&p!=null?'<div class="quote"><p>Vote share minus ask · YES '+(q.ask>0&&q.ask<1?signed(p-q.ask):'—')+' · NO '+(q.no>0&&q.no<1?signed(1-p-q.no):'—')+' · Before costs. This is a comparison, not an expected return.</p></div>':'')+
- '<p>Wet means at least 0.01 inches of modeled liquid equivalent for the local day. These are raw ensemble votes, not calibrated odds. Same-day estimates do not include observed gauge totals.</p><p style="color:#8fcaff">Learning mode · We’re checking rain forecasts against results. Rain markets don’t generate practice signals.</p>'+
+ rainDetail(e)+
+ (q&&p!=null?'<details><summary>Compare with Kalshi</summary><p>Full-day estimate minus asking price · YES '+(q.ask>0&&q.ask<1?signed(p-q.ask):'—')+' · NO '+(q.no>0&&q.no<1?signed(1-p-q.no):'—')+'. Before fees. This difference does not establish profitability.</p></details>':'')+
  (q?'<details><summary>Official contract wording</summary><p>'+safe(q.ticker)+'</p><p>'+safe(q.rule)+'</p><p>'+safe(q.secondary)+'</p></details>':'')
 }
+
