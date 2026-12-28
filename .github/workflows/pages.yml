@@ -31,7 +31,7 @@ jobs:
           path: model-cache
           key: forecast-v2-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: forecast-v2-
-      - run: pip install h5py pyproj scikit-learn
+      - run: pip install h5py pyproj scikit-learn eccodes
       - run: python -m unittest -v
       - run: python forecast.py
       - run: node research.js --test
@@ -43,3 +43,4 @@ jobs:
           path: public
       - id: deploy
         uses: actions/deploy-pages@v4
+

@@ -71,6 +71,9 @@ def totals(h,zone):
 
 def collect(cities,now,get,api):
     locations={**cities,**EXTRA}
+    from rainfeeds import refs
+    try:cached("refsRain1",now,90,lambda:refs({k:locations[k] for k in SITES},now))
+    except Exception as exc:print("REFS unavailable",exc)
     markets=[]
     cursor=''
     for i in range(5):
@@ -101,3 +104,4 @@ def collect(cities,now,get,api):
             quote=(book or {}).get(day),checked=book is not None,models={k:v[day] for k,v in wx.items() if day in v})
             for day in days if day>=str(today)]
     with ThreadPoolExecutor(4) as pool:return [e for group in pool.map(city_data,SITES) for e in group]
+
